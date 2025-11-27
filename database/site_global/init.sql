@@ -1,7 +1,7 @@
 ﻿-- =============================================
 -- SQL Server 2022 - Site Global
 -- Chứa TranDau, ThamGia
--- Cấu hình Linked Servers và Triggers để phân mảnh
+-- Cấu hình Linked Servers để truy vấn trong suốt
 -- =============================================
 
 USE master;
@@ -52,34 +52,8 @@ BEGIN
 END
 GO
 
--- Bảng view cục bộ để nhận INSERT/UPDATE/DELETE từ PHP
--- Bảng DoiBong_View tại Site Global
-IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DoiBong_View')
-BEGIN
-    CREATE TABLE DoiBong_View (
-        MaDB VARCHAR(10) PRIMARY KEY,
-        TenDB NVARCHAR(100) NOT NULL,
-        CLB NVARCHAR(100) NOT NULL,
-        Vung NVARCHAR(20) NOT NULL CHECK (Vung IN (N'Miền Bắc', N'Miền Nam'))
-    );
-END
-GO
-
--- Bảng CauThu_View tại Site Global
-IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'CauThu_View')
-BEGIN
-    CREATE TABLE CauThu_View (
-        MaCT VARCHAR(10) PRIMARY KEY,
-        HoTen NVARCHAR(100) NOT NULL,
-        MaDB VARCHAR(10) NOT NULL,
-        CONSTRAINT FK_CauThu_DoiBong_View FOREIGN KEY (MaDB) 
-            REFERENCES DoiBong_View(MaDB) ON DELETE CASCADE
-    );
-END
-GO
-
 -- =============================================
--- CẤU HÌNH LINKED SERVERS
+-- CẤU HÌNH LINKED SERVERS (TẠO TRƯỚC KHI TẠO VIEWS)
 -- =============================================
 
 -- Enable Ad Hoc Distributed Queries
@@ -130,240 +104,40 @@ END
 GO
 
 -- =============================================
--- TRIGGERS PHÂN MẢNH DỮ LIỆU (Không dùng distributed transaction)
+-- TẠO VIEWS (UNION ALL từ Site A và Site B)
+-- Đảm bảo tính TRONG SUỐT - Tất cả query qua Site Global
 -- =============================================
 
--- Trigger INSERT DoiBong - Phân phối đến Site A hoặc Site B
-IF EXISTS (SELECT * FROM sys.triggers WHERE name = 'trg_DoiBong_Insert')
-    DROP TRIGGER trg_DoiBong_Insert;
+WAITFOR DELAY '00:00:05';
 GO
 
-CREATE TRIGGER trg_DoiBong_Insert
-ON DoiBong_View
-INSTEAD OF INSERT
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT OFF;
-    
-    DECLARE @MaDB VARCHAR(10), @TenDB NVARCHAR(100), @CLB NVARCHAR(100), @Vung NVARCHAR(20);
-    DECLARE @SQL NVARCHAR(MAX);
-    
-    DECLARE cur CURSOR FOR SELECT MaDB, TenDB, CLB, Vung FROM inserted;
-    OPEN cur;
-    
-    FETCH NEXT FROM cur INTO @MaDB, @TenDB, @CLB, @Vung;
-    
-    WHILE @@FETCH_STATUS = 0
-    BEGIN
-        -- Insert vào bảng local trước
-        INSERT INTO DoiBong_View (MaDB, TenDB, CLB, Vung)
-        VALUES (@MaDB, @TenDB, @CLB, @Vung);
-        
-        -- Phân phối đến Site A (Miền Bắc) hoặc Site B (Miền Nam) bằng sp_executesql
-        IF @Vung = N'Miền Bắc'
-        BEGIN
-            SET @SQL = N'INSERT INTO SITE_A.SiteA_DB.dbo.DoiBong (MaDB, TenDB, CLB, Vung) VALUES (@p1, @p2, @p3, @p4)';
-            EXEC sp_executesql @SQL, N'@p1 VARCHAR(10), @p2 NVARCHAR(100), @p3 NVARCHAR(100), @p4 NVARCHAR(20)', 
-                @MaDB, @TenDB, @CLB, @Vung;
-        END
-        ELSE IF @Vung = N'Miền Nam'
-        BEGIN
-            SET @SQL = N'INSERT INTO SITE_B.SiteB_DB.dbo.DoiBong (MaDB, TenDB, CLB, Vung) VALUES (@p1, @p2, @p3, @p4)';
-            EXEC sp_executesql @SQL, N'@p1 VARCHAR(10), @p2 NVARCHAR(100), @p3 NVARCHAR(100), @p4 NVARCHAR(20)', 
-                @MaDB, @TenDB, @CLB, @Vung;
-        END
-        
-        FETCH NEXT FROM cur INTO @MaDB, @TenDB, @CLB, @Vung;
-    END
-    
-    CLOSE cur;
-    DEALLOCATE cur;
-END
+-- VIEW DoiBong_View: UNION ALL dữ liệu từ Site A và Site B (READ-ONLY)
+IF EXISTS (SELECT * FROM sys.views WHERE name = 'DoiBong_View')
+    DROP VIEW DoiBong_View;
 GO
 
--- Trigger UPDATE DoiBong
-IF EXISTS (SELECT * FROM sys.triggers WHERE name = 'trg_DoiBong_Update')
-    DROP TRIGGER trg_DoiBong_Update;
+CREATE VIEW DoiBong_View AS
+SELECT MaDB, TenDB, CLB, Vung FROM SITE_A.SiteA_DB.dbo.DoiBong
+UNION ALL
+SELECT MaDB, TenDB, CLB, Vung FROM SITE_B.SiteB_DB.dbo.DoiBong;
 GO
 
-CREATE TRIGGER trg_DoiBong_Update
-ON DoiBong_View
-INSTEAD OF UPDATE
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT OFF;
-    
-    DECLARE @MaDB VARCHAR(10), @TenDB NVARCHAR(100), @CLB NVARCHAR(100), @Vung NVARCHAR(20);
-    DECLARE @SQL NVARCHAR(MAX);
-    
-    DECLARE cur CURSOR FOR SELECT MaDB, TenDB, CLB, Vung FROM inserted;
-    OPEN cur;
-    
-    FETCH NEXT FROM cur INTO @MaDB, @TenDB, @CLB, @Vung;
-    
-    WHILE @@FETCH_STATUS = 0
-    BEGIN
-        -- Update tại Site Global
-        UPDATE DoiBong_View 
-        SET TenDB = @TenDB, CLB = @CLB, Vung = @Vung
-        WHERE MaDB = @MaDB;
-        
-        -- Update tại Site tương ứng
-        IF @Vung = N'Miền Bắc'
-        BEGIN
-            SET @SQL = N'UPDATE SITE_A.SiteA_DB.dbo.DoiBong SET TenDB = @p1, CLB = @p2 WHERE MaDB = @p3';
-            EXEC sp_executesql @SQL, N'@p1 NVARCHAR(100), @p2 NVARCHAR(100), @p3 VARCHAR(10)', @TenDB, @CLB, @MaDB;
-        END
-        ELSE IF @Vung = N'Miền Nam'
-        BEGIN
-            SET @SQL = N'UPDATE SITE_B.SiteB_DB.dbo.DoiBong SET TenDB = @p1, CLB = @p2 WHERE MaDB = @p3';
-            EXEC sp_executesql @SQL, N'@p1 NVARCHAR(100), @p2 NVARCHAR(100), @p3 VARCHAR(10)', @TenDB, @CLB, @MaDB;
-        END
-        
-        FETCH NEXT FROM cur INTO @MaDB, @TenDB, @CLB, @Vung;
-    END
-    
-    CLOSE cur;
-    DEALLOCATE cur;
-END
+-- VIEW CauThu_View: UNION ALL dữ liệu từ Site A và Site B (READ-ONLY)
+IF EXISTS (SELECT * FROM sys.views WHERE name = 'CauThu_View')
+    DROP VIEW CauThu_View;
 GO
 
--- Trigger DELETE DoiBong (không dùng vì có CASCADE FK)
--- PHP sẽ xử lý DELETE trực tiếp
-GO
-
--- Trigger INSERT CauThu - Phân phối dựa trên MaDB
-IF EXISTS (SELECT * FROM sys.triggers WHERE name = 'trg_CauThu_Insert')
-    DROP TRIGGER trg_CauThu_Insert;
-GO
-
-CREATE TRIGGER trg_CauThu_Insert
-ON CauThu_View
-INSTEAD OF INSERT
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT OFF;
-    
-    DECLARE @MaCT VARCHAR(10), @HoTen NVARCHAR(100), @MaDB VARCHAR(10), @Vung NVARCHAR(20);
-    DECLARE @SQL NVARCHAR(MAX);
-    
-    DECLARE cur CURSOR FOR SELECT MaCT, HoTen, MaDB FROM inserted;
-    OPEN cur;
-    
-    FETCH NEXT FROM cur INTO @MaCT, @HoTen, @MaDB;
-    
-    WHILE @@FETCH_STATUS = 0
-    BEGIN
-        -- Lấy Vùng của đội bóng
-        SELECT @Vung = Vung FROM DoiBong_View WHERE MaDB = @MaDB;
-        
-        -- Insert vào Site Global
-        INSERT INTO CauThu_View (MaCT, HoTen, MaDB)
-        VALUES (@MaCT, @HoTen, @MaDB);
-        
-        -- Phân phối đến Site tương ứng
-        IF @Vung = N'Miền Bắc'
-        BEGIN
-            SET @SQL = N'INSERT INTO SITE_A.SiteA_DB.dbo.CauThu (MaCT, HoTen, MaDB) VALUES (@p1, @p2, @p3)';
-            EXEC sp_executesql @SQL, N'@p1 VARCHAR(10), @p2 NVARCHAR(100), @p3 VARCHAR(10)', @MaCT, @HoTen, @MaDB;
-        END
-        ELSE IF @Vung = N'Miền Nam'
-        BEGIN
-            SET @SQL = N'INSERT INTO SITE_B.SiteB_DB.dbo.CauThu (MaCT, HoTen, MaDB) VALUES (@p1, @p2, @p3)';
-            EXEC sp_executesql @SQL, N'@p1 VARCHAR(10), @p2 NVARCHAR(100), @p3 VARCHAR(10)', @MaCT, @HoTen, @MaDB;
-        END
-        
-        FETCH NEXT FROM cur INTO @MaCT, @HoTen, @MaDB;
-    END
-    
-    CLOSE cur;
-    DEALLOCATE cur;
-END
-GO
-
--- Trigger UPDATE CauThu
-IF EXISTS (SELECT * FROM sys.triggers WHERE name = 'trg_CauThu_Update')
-    DROP TRIGGER trg_CauThu_Update;
-GO
-
-CREATE TRIGGER trg_CauThu_Update
-ON CauThu_View
-INSTEAD OF UPDATE
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT OFF;
-    
-    DECLARE @MaCT VARCHAR(10), @HoTen NVARCHAR(100), @MaDB VARCHAR(10), @Vung NVARCHAR(20);
-    DECLARE @SQL NVARCHAR(MAX);
-    
-    DECLARE cur CURSOR FOR SELECT MaCT, HoTen, MaDB FROM inserted;
-    OPEN cur;
-    
-    FETCH NEXT FROM cur INTO @MaCT, @HoTen, @MaDB;
-    
-    WHILE @@FETCH_STATUS = 0
-    BEGIN
-        SELECT @Vung = Vung FROM DoiBong_View WHERE MaDB = @MaDB;
-        
-        -- Update tại Site Global
-        UPDATE CauThu_View 
-        SET HoTen = @HoTen, MaDB = @MaDB
-        WHERE MaCT = @MaCT;
-        
-        -- Update tại Site tương ứng
-        IF @Vung = N'Miền Bắc'
-        BEGIN
-            SET @SQL = N'UPDATE SITE_A.SiteA_DB.dbo.CauThu SET HoTen = @p1, MaDB = @p2 WHERE MaCT = @p3';
-            EXEC sp_executesql @SQL, N'@p1 NVARCHAR(100), @p2 VARCHAR(10), @p3 VARCHAR(10)', @HoTen, @MaDB, @MaCT;
-        END
-        ELSE IF @Vung = N'Miền Nam'
-        BEGIN
-            SET @SQL = N'UPDATE SITE_B.SiteB_DB.dbo.CauThu SET HoTen = @p1, MaDB = @p2 WHERE MaCT = @p3';
-            EXEC sp_executesql @SQL, N'@p1 NVARCHAR(100), @p2 VARCHAR(10), @p3 VARCHAR(10)', @HoTen, @MaDB, @MaCT;
-        END
-        
-        FETCH NEXT FROM cur INTO @MaCT, @HoTen, @MaDB;
-    END
-    
-    CLOSE cur;
-    DEALLOCATE cur;
-END
-GO
-
--- Trigger DELETE CauThu (không dùng vì có CASCADE FK)
--- PHP sẽ xử lý DELETE trực tiếp
+CREATE VIEW CauThu_View AS
+SELECT MaCT, HoTen, MaDB FROM SITE_A.SiteA_DB.dbo.CauThu
+UNION ALL
+SELECT MaCT, HoTen, MaDB FROM SITE_B.SiteB_DB.dbo.CauThu;
 GO
 
 -- =============================================
--- LOAD DỮ LIỆU BAN ĐẦU TỪ SITE A VÀ SITE B
+-- 100% API-LEVEL ROUTING
+-- PHP GlobalView xử lý tất cả INSERT/UPDATE/DELETE
+-- VIEWs chỉ để READ (đảm bảo tính trong suốt)
 -- =============================================
-
-WAITFOR DELAY '00:00:10';
-GO
-
--- Đồng bộ DoiBong từ Site A
-INSERT INTO DoiBong_View (MaDB, TenDB, CLB, Vung)
-EXEC ('SELECT MaDB, TenDB, CLB, Vung FROM SITE_A.SiteA_DB.dbo.DoiBong');
-GO
-
--- Đồng bộ DoiBong từ Site B
-INSERT INTO DoiBong_View (MaDB, TenDB, CLB, Vung)
-EXEC ('SELECT MaDB, TenDB, CLB, Vung FROM SITE_B.SiteB_DB.dbo.DoiBong');
-GO
-
--- Đồng bộ CauThu từ Site A
-INSERT INTO CauThu_View (MaCT, HoTen, MaDB)
-EXEC ('SELECT MaCT, HoTen, MaDB FROM SITE_A.SiteA_DB.dbo.CauThu');
-GO
-
--- Đồng bộ CauThu từ Site B
-INSERT INTO CauThu_View (MaCT, HoTen, MaDB)
-EXEC ('SELECT MaCT, HoTen, MaDB FROM SITE_B.SiteB_DB.dbo.CauThu');
-GO
 
 -- =============================================
 -- DỮ LIỆU TRANDAU VÀ THAMGIA
@@ -410,5 +184,5 @@ INSERT INTO ThamGia VALUES (N'TD005', N'CT019', 1);
 INSERT INTO ThamGia VALUES (N'TD005', N'CT021', 0);
 GO
 
-PRINT 'Site Global initialized with Linked Servers and Triggers successfully!';
+PRINT 'Site Global initialized with Linked Servers (100% API-level routing) successfully!';
 GO

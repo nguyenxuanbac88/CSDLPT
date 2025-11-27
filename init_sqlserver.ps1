@@ -34,7 +34,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 # Initialize Site Global
-Write-Host "`n[3/3] Khởi tạo Site Global (với Linked Servers và Triggers)..." -ForegroundColor Green
+Write-Host "`n[3/3] Khởi tạo Site Global (với Linked Servers)..." -ForegroundColor Green
 Write-Host "Chú ý: Site Global cần thời gian để kết nối Site A/B và đồng bộ dữ liệu..." -ForegroundColor Yellow
 docker exec sqlserver_site_global /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'StrongPass123!' -C -i /tmp/init.sql
 

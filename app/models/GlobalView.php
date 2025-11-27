@@ -171,7 +171,7 @@ class GlobalView {
     }
 
     /**
-     * INSERT DoiBong - Ghi vào Site Global, trigger tự động phân phối
+     * INSERT DoiBong - 100% API routing
      */
     public function insertDoiBong($maDB, $tenDB, $clb, $vung) {
         try {
@@ -179,45 +179,29 @@ class GlobalView {
                 throw new Exception("Vùng phải là 'Miền Bắc' hoặc 'Miền Nam'");
             }
             
-            // Kiểm tra đội bóng đã tồn tại chưa (query trực tiếp cả 2 site)
-            try {
-                $connA = DatabaseConfig::getConnection('SITE_A');
-                $stmtA = $connA->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
-                $stmtA->execute([$maDB]);
-                if ($stmtA->fetch()) {
-                    throw new Exception("Mã đội bóng '$maDB' đã tồn tại. Vui lòng chọn mã khác.");
-                }
-                
-                $connB = DatabaseConfig::getConnection('SITE_B');
-                $stmtB = $connB->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
-                $stmtB->execute([$maDB]);
-                if ($stmtB->fetch()) {
-                    throw new Exception("Mã đội bóng '$maDB' đã tồn tại. Vui lòng chọn mã khác.");
-                }
-            } catch (Exception $e) {
-                // Nếu là lỗi trùng lặp thì throw lại
-                if (strpos($e->getMessage(), 'đã tồn tại') !== false) {
-                    throw $e;
-                }
-                // Bỏ qua các lỗi connection khác
-            }
-            
             // Xác định site đích dựa trên vùng
             $targetSite = ($vung === 'Miền Bắc') ? 'SITE_A' : 'SITE_B';
             
-            // INSERT trực tiếp vào Site A hoặc Site B
+            // Kiểm tra đội bóng đã tồn tại chưa (query trực tiếp từ site đích)
             $conn = DatabaseConfig::getConnection($targetSite);
+            $stmtCheck = $conn->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+            $stmtCheck->execute([$maDB]);
+            if ($stmtCheck->fetch()) {
+                throw new Exception("Mã đội bóng '$maDB' đã tồn tại. Vui lòng chọn mã khác.");
+            }
+            
+            // Kiểm tra site còn lại (để đảm bảo không trùng cross-site)
+            $otherSite = ($vung === 'Miền Bắc') ? 'SITE_B' : 'SITE_A';
+            $connOther = DatabaseConfig::getConnection($otherSite);
+            $stmtCheckOther = $connOther->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+            $stmtCheckOther->execute([$maDB]);
+            if ($stmtCheckOther->fetch()) {
+                throw new Exception("Mã đội bóng '$maDB' đã tồn tại ở site khác. Vui lòng chọn mã khác.");
+            }
+            
+            // INSERT trực tiếp vào Site A hoặc Site B
             $stmt = $conn->prepare("INSERT INTO DoiBong (MaDB, TenDB, CLB, Vung) VALUES (?, ?, ?, ?)");
             $result = $stmt->execute([$maDB, $tenDB, $clb, $vung]);
-            
-            // Sau đó cập nhật Site Global View để đồng bộ
-            try {
-                $connGlobal = DatabaseConfig::getConnection('SITE_GLOBAL');
-                $stmtGlobal = $connGlobal->prepare("INSERT INTO DoiBong_View (MaDB, TenDB, CLB, Vung) VALUES (?, ?, ?, ?)");
-                $stmtGlobal->execute([$maDB, $tenDB, $clb, $vung]);
-            } catch (Exception $e) {
-                // Bỏ qua lỗi nếu đã tồn tại trong View
-            }
             
             $this->logger->log('INSERT', 'DoiBong', compact('maDB', 'tenDB', 'clb', 'vung'), $targetSite);
             return $result;
@@ -248,15 +232,6 @@ class GlobalView {
             $conn = DatabaseConfig::getConnection($targetSite);
             $stmt = $conn->prepare("UPDATE DoiBong SET TenDB = ?, CLB = ?, Vung = ? WHERE MaDB = ?");
             $result = $stmt->execute([$tenDB, $clb, $vung, $maDB]);
-            
-            // Đồng bộ với Site Global View
-            try {
-                $connGlobal = DatabaseConfig::getConnection('SITE_GLOBAL');
-                $stmtGlobal = $connGlobal->prepare("UPDATE DoiBong_View SET TenDB = ?, CLB = ?, Vung = ? WHERE MaDB = ?");
-                $stmtGlobal->execute([$tenDB, $clb, $vung, $maDB]);
-            } catch (Exception $e) {
-                // Bỏ qua lỗi nếu không có trong View
-            }
             
             $this->logger->log('UPDATE', 'DoiBong', compact('maDB', 'tenDB', 'clb', 'vung'), $targetSite);
             return $result;
@@ -293,10 +268,6 @@ class GlobalView {
             $stmt = $conn->prepare("DELETE FROM DoiBong WHERE MaDB = ?");
             $result = $stmt->execute([$maDB]);
             
-            // Xóa khỏi Site Global View
-            $stmtGlobal = $connGlobal->prepare("DELETE FROM DoiBong_View WHERE MaDB = ?");
-            $stmtGlobal->execute([$maDB]);
-            
             $this->logger->log('DELETE', 'DoiBong', ['MaDB' => $maDB], $site);
             return $result;
         } catch (Exception $e) {
@@ -306,55 +277,58 @@ class GlobalView {
     }
 
     /**
-     * INSERT CauThu - Ghi vào Site Global, trigger tự động phân phối
+     * INSERT CauThu - 100% API routing
      */
     public function insertCauThu($maCT, $hoTen, $maDB) {
         try {
-            // Kiểm tra cầu thủ đã tồn tại chưa (query trực tiếp cả 2 site)
-            try {
-                $connA = DatabaseConfig::getConnection('SITE_A');
-                $stmtA = $connA->prepare("SELECT MaCT FROM CauThu WHERE MaCT = ?");
-                $stmtA->execute([$maCT]);
-                if ($stmtA->fetch()) {
-                    throw new Exception("Mã cầu thủ '$maCT' đã tồn tại. Vui lòng chọn mã khác.");
-                }
-                
+            // Tìm đội bóng từ cả 2 site để xác định vùng
+            $vung = null;
+            $targetSite = null;
+            
+            // Thử Site A
+            $connA = DatabaseConfig::getConnection('SITE_A');
+            $stmtA = $connA->prepare("SELECT Vung FROM DoiBong WHERE MaDB = ?");
+            $stmtA->execute([$maDB]);
+            $resultA = $stmtA->fetch();
+            
+            if ($resultA) {
+                $vung = $resultA['Vung'];
+                $targetSite = 'SITE_A';
+            } else {
+                // Thử Site B
                 $connB = DatabaseConfig::getConnection('SITE_B');
-                $stmtB = $connB->prepare("SELECT MaCT FROM CauThu WHERE MaCT = ?");
-                $stmtB->execute([$maCT]);
-                if ($stmtB->fetch()) {
-                    throw new Exception("Mã cầu thủ '$maCT' đã tồn tại. Vui lòng chọn mã khác.");
+                $stmtB = $connB->prepare("SELECT Vung FROM DoiBong WHERE MaDB = ?");
+                $stmtB->execute([$maDB]);
+                $resultB = $stmtB->fetch();
+                
+                if ($resultB) {
+                    $vung = $resultB['Vung'];
+                    $targetSite = 'SITE_B';
+                } else {
+                    throw new Exception("Đội bóng $maDB không tồn tại");
                 }
-            } catch (Exception $e) {
-                // Nếu là lỗi trùng lặp thì throw lại
-                if (strpos($e->getMessage(), 'đã tồn tại') !== false) {
-                    throw $e;
-                }
-                // Bỏ qua các lỗi connection khác
             }
             
-            // Kiểm tra DoiBong tồn tại và lấy vùng
-            $doiBong = $this->getDoiBong($maDB);
-            if (empty($doiBong)) {
-                throw new Exception("Đội bóng $maDB không tồn tại");
+            // Kiểm tra cầu thủ đã tồn tại chưa (query trực tiếp từ site đích)
+            $conn = DatabaseConfig::getConnection($targetSite);
+            $stmtCheck = $conn->prepare("SELECT MaCT FROM CauThu WHERE MaCT = ?");
+            $stmtCheck->execute([$maCT]);
+            if ($stmtCheck->fetch()) {
+                throw new Exception("Mã cầu thủ '$maCT' đã tồn tại. Vui lòng chọn mã khác.");
             }
             
-            $vung = $doiBong[0]['Vung'];
-            $targetSite = ($vung === 'Miền Bắc') ? 'SITE_A' : 'SITE_B';
+            // Kiểm tra site còn lại
+            $otherSite = ($targetSite === 'SITE_A') ? 'SITE_B' : 'SITE_A';
+            $connOther = DatabaseConfig::getConnection($otherSite);
+            $stmtCheckOther = $connOther->prepare("SELECT MaCT FROM CauThu WHERE MaCT = ?");
+            $stmtCheckOther->execute([$maCT]);
+            if ($stmtCheckOther->fetch()) {
+                throw new Exception("Mã cầu thủ '$maCT' đã tồn tại ở site khác. Vui lòng chọn mã khác.");
+            }
             
             // INSERT trực tiếp vào Site A hoặc Site B
-            $conn = DatabaseConfig::getConnection($targetSite);
             $stmt = $conn->prepare("INSERT INTO CauThu (MaCT, HoTen, MaDB) VALUES (?, ?, ?)");
             $result = $stmt->execute([$maCT, $hoTen, $maDB]);
-            
-            // Đồng bộ với Site Global View
-            try {
-                $connGlobal = DatabaseConfig::getConnection('SITE_GLOBAL');
-                $stmtGlobal = $connGlobal->prepare("INSERT INTO CauThu_View (MaCT, HoTen, MaDB) VALUES (?, ?, ?)");
-                $stmtGlobal->execute([$maCT, $hoTen, $maDB]);
-            } catch (Exception $e) {
-                // Bỏ qua lỗi nếu đã tồn tại trong View
-            }
             
             $this->logger->log('INSERT', 'CauThu', compact('maCT', 'hoTen', 'maDB'), $targetSite);
             return $result;
@@ -375,15 +349,26 @@ class GlobalView {
                 throw new Exception("Cầu thủ $maCT không tồn tại");
             }
             
-            // Kiểm tra đội bóng mới tồn tại
-            $doiBong = $this->getDoiBong($maDB);
-            if (empty($doiBong)) {
-                throw new Exception("Đội bóng $maDB không tồn tại");
+            // Tìm đội bóng mới từ cả 2 site để xác định vùng
+            $newSite = null;
+            $connA = DatabaseConfig::getConnection('SITE_A');
+            $stmtA = $connA->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+            $stmtA->execute([$maDB]);
+            if ($stmtA->fetch()) {
+                $newSite = 'SITE_A';
+            } else {
+                $connB = DatabaseConfig::getConnection('SITE_B');
+                $stmtB = $connB->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+                $stmtB->execute([$maDB]);
+                if ($stmtB->fetch()) {
+                    $newSite = 'SITE_B';
+                } else {
+                    throw new Exception("Đội bóng $maDB không tồn tại");
+                }
             }
             
             $oldMaDB = $currentCT[0]['MaDB'];
             $oldSite = DatabaseConfig::getSiteByMaDB($oldMaDB);
-            $newSite = DatabaseConfig::getSiteByMaDB($maDB);
             
             // Nếu đổi đội bóng sang site khác
             if ($oldSite !== $newSite) {
@@ -396,29 +381,11 @@ class GlobalView {
                 $connNew = DatabaseConfig::getConnection($newSite);
                 $stmtIns = $connNew->prepare("INSERT INTO CauThu (MaCT, HoTen, MaDB) VALUES (?, ?, ?)");
                 $result = $stmtIns->execute([$maCT, $hoTen, $maDB]);
-                
-                // Cập nhật Site Global View
-                try {
-                    $connGlobal = DatabaseConfig::getConnection('SITE_GLOBAL');
-                    $stmtGlobal = $connGlobal->prepare("UPDATE CauThu_View SET HoTen = ?, MaDB = ? WHERE MaCT = ?");
-                    $stmtGlobal->execute([$hoTen, $maDB, $maCT]);
-                } catch (Exception $e) {
-                    // Bỏ qua lỗi
-                }
             } else {
                 // Cùng site, chỉ update
                 $conn = DatabaseConfig::getConnection($newSite);
                 $stmt = $conn->prepare("UPDATE CauThu SET HoTen = ?, MaDB = ? WHERE MaCT = ?");
                 $result = $stmt->execute([$hoTen, $maDB, $maCT]);
-                
-                // Đồng bộ với Site Global View
-                try {
-                    $connGlobal = DatabaseConfig::getConnection('SITE_GLOBAL');
-                    $stmtGlobal = $connGlobal->prepare("UPDATE CauThu_View SET HoTen = ?, MaDB = ? WHERE MaCT = ?");
-                    $stmtGlobal->execute([$hoTen, $maDB, $maCT]);
-                } catch (Exception $e) {
-                    // Bỏ qua lỗi
-                }
             }
             
             $this->logger->log('UPDATE', 'CauThu', compact('maCT', 'hoTen', 'maDB'), $newSite);
@@ -457,10 +424,6 @@ class GlobalView {
             $stmt = $conn->prepare("DELETE FROM CauThu WHERE MaCT = ?");
             $result = $stmt->execute([$maCT]);
             
-            // Xóa khỏi Site Global View
-            $stmtGlobal = $connGlobal->prepare("DELETE FROM CauThu_View WHERE MaCT = ?");
-            $stmtGlobal->execute([$maCT]);
-            
             $this->logger->log('DELETE', 'CauThu', ['MaCT' => $maCT], $site);
             return $result;
         } catch (Exception $e) {
@@ -480,14 +443,43 @@ class GlobalView {
                 throw new Exception("Mã trận đấu '$maTD' đã tồn tại. Vui lòng chọn mã khác.");
             }
             
-            // Kiểm tra cả 2 đội bóng tồn tại
-            $doiBong1 = $this->getDoiBong($maDB1);
-            if (empty($doiBong1)) {
+            // Kiểm tra cả 2 đội bóng tồn tại (query trực tiếp từ cả 2 site)
+            $found1 = false;
+            $found2 = false;
+            
+            // Kiểm tra đội 1
+            $connA = DatabaseConfig::getConnection('SITE_A');
+            $stmtA = $connA->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+            $stmtA->execute([$maDB1]);
+            if ($stmtA->fetch()) {
+                $found1 = true;
+            } else {
+                $connB = DatabaseConfig::getConnection('SITE_B');
+                $stmtB = $connB->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+                $stmtB->execute([$maDB1]);
+                if ($stmtB->fetch()) {
+                    $found1 = true;
+                }
+            }
+            
+            if (!$found1) {
                 throw new Exception("Đội bóng $maDB1 không tồn tại");
             }
             
-            $doiBong2 = $this->getDoiBong($maDB2);
-            if (empty($doiBong2)) {
+            // Kiểm tra đội 2
+            $stmtA2 = $connA->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+            $stmtA2->execute([$maDB2]);
+            if ($stmtA2->fetch()) {
+                $found2 = true;
+            } else {
+                $stmtB2 = $connB->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+                $stmtB2->execute([$maDB2]);
+                if ($stmtB2->fetch()) {
+                    $found2 = true;
+                }
+            }
+            
+            if (!$found2) {
                 throw new Exception("Đội bóng $maDB2 không tồn tại");
             }
             
@@ -513,14 +505,43 @@ class GlobalView {
      */
     public function updateTranDau($maTD, $maDB1, $maDB2, $trongTai, $sanDau) {
         try {
-            // Kiểm tra cả 2 đội bóng tồn tại
-            $doiBong1 = $this->getDoiBong($maDB1);
-            if (empty($doiBong1)) {
+            // Kiểm tra cả 2 đội bóng tồn tại (query trực tiếp từ cả 2 site)
+            $found1 = false;
+            $found2 = false;
+            
+            // Kiểm tra đội 1
+            $connA = DatabaseConfig::getConnection('SITE_A');
+            $stmtA = $connA->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+            $stmtA->execute([$maDB1]);
+            if ($stmtA->fetch()) {
+                $found1 = true;
+            } else {
+                $connB = DatabaseConfig::getConnection('SITE_B');
+                $stmtB = $connB->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+                $stmtB->execute([$maDB1]);
+                if ($stmtB->fetch()) {
+                    $found1 = true;
+                }
+            }
+            
+            if (!$found1) {
                 throw new Exception("Đội bóng $maDB1 không tồn tại");
             }
             
-            $doiBong2 = $this->getDoiBong($maDB2);
-            if (empty($doiBong2)) {
+            // Kiểm tra đội 2
+            $stmtA2 = $connA->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+            $stmtA2->execute([$maDB2]);
+            if ($stmtA2->fetch()) {
+                $found2 = true;
+            } else {
+                $stmtB2 = $connB->prepare("SELECT MaDB FROM DoiBong WHERE MaDB = ?");
+                $stmtB2->execute([$maDB2]);
+                if ($stmtB2->fetch()) {
+                    $found2 = true;
+                }
+            }
+            
+            if (!$found2) {
                 throw new Exception("Đội bóng $maDB2 không tồn tại");
             }
             

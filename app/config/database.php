@@ -2,7 +2,7 @@
 /**
  * Database Configuration và Connection Manager
  * Quản lý kết nối đến SQL Server sites và MongoDB
- * SỬ DỤNG TRIGGER-BASED FRAGMENTATION
+ * SỬ DỤNG API-LEVEL FRAGMENTATION
  */
 
 class DatabaseConfig {
@@ -24,7 +24,7 @@ class DatabaseConfig {
         'password' => 'StrongPass123!'
     ];
 
-    // Cấu hình Site Global - TranDau, ThamGia, Triggers (SQL Server)
+    // Cấu hình Site Global - TranDau, ThamGia (SQL Server)
     const SITE_GLOBAL = [
         'host' => 'sqlserver_site_global',
         'port' => '1433',
@@ -89,8 +89,8 @@ class DatabaseConfig {
 
     /**
      * Xác định site dựa trên Vùng
-     * CHÚ Ý: VỚI TRIGGER-BASED, TẤT CẢ INSERT/UPDATE/DELETE ĐI QUA SITE_GLOBAL
-     * Site A và Site B CHỈ DÙNG ĐỂ QUERY (SELECT)
+     * CHÚ Ý: VỚI API-LEVEL ROUTING, INSERT/UPDATE/DELETE trực tiếp vào Site A/B
+     * PHP xác định site dựa trên Vùng và thực hiện operation
      */
     public static function getSiteByVung($vung) {
         if (empty($vung)) {

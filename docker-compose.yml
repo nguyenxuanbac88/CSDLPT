@@ -35,7 +35,7 @@ services:
       - distributed_db_network
     hostname: sqlserver_site_b
 
-  # SQL Server Site Global - TranDau, ThamGia với Linked Servers và Triggers
+  # SQL Server Site Global - TranDau, ThamGia với Linked Servers
   sqlserver_site_global:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: sqlserver_site_global
