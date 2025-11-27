@@ -1,0 +1,95 @@
+version: '3.8'
+
+services:
+  # SQL Server Site A - Miền Bắc
+  sqlserver_site_a:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sqlserver_site_a
+    environment:
+      ACCEPT_EULA: "Y"
+      SA_PASSWORD: "StrongPass123!"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1433:1433"
+    volumes:
+      - ./database/site_a/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - sqlserver_site_a_data:/var/opt/mssql
+    networks:
+      - distributed_db_network
+    hostname: sqlserver_site_a
+
+  # SQL Server Site B - Miền Nam
+  sqlserver_site_b:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sqlserver_site_b
+    environment:
+      ACCEPT_EULA: "Y"
+      SA_PASSWORD: "StrongPass123!"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1434:1433"
+    volumes:
+      - ./database/site_b/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - sqlserver_site_b_data:/var/opt/mssql
+    networks:
+      - distributed_db_network
+    hostname: sqlserver_site_b
+
+  # SQL Server Site Global - TranDau, ThamGia với Linked Servers và Triggers
+  sqlserver_site_global:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sqlserver_site_global
+    environment:
+      ACCEPT_EULA: "Y"
+      SA_PASSWORD: "StrongPass123!"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1435:1433"
+    volumes:
+      - ./database/site_global/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - sqlserver_site_global_data:/var/opt/mssql
+    networks:
+      - distributed_db_network
+    depends_on:
+      - sqlserver_site_a
+      - sqlserver_site_b
+    hostname: sqlserver_site_global
+
+  # MongoDB - Logging các thao tác (No auth for development)
+  mongodb:
+    image: mongo:7.0
+    container_name: mongodb_logging
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - distributed_db_network
+
+  # PHP Application - View toàn cục
+  php_app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: php_app
+    ports:
+      - "8080:80"
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      - sqlserver_site_a
+      - sqlserver_site_b
+      - sqlserver_site_global
+      - mongodb
+    networks:
+      - distributed_db_network
+
+volumes:
+  sqlserver_site_a_data:
+  sqlserver_site_b_data:
+  sqlserver_site_global_data:
+  mongodb_data:
+
+networks:
+  distributed_db_network:
+    driver: bridge

@@ -1,0 +1,26 @@
+# Docker volumes
+volumes/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# Environment
+.env
+
+# Screenshots
+screenshots/
